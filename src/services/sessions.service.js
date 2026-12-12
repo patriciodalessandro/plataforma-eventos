@@ -1,8 +1,9 @@
-import { getUserByEmail, saveUser } from "../repositories/users.repository.js";
-import { createHash } from "../utils/hash.js";
+import { getUserByEmail, getUserForLogin, saveUser } from "../repositories/users.repository.js";
+import { comparePassword, createHash } from "../utils/hash.js";
+import { signToken } from "../utils/jwt.js";
 
 export const registerUser = async (userData) => {
-    const { first_name, last_name, email, password } = userData;
+    const { first_name, last_name, email, password } = userData ?? {};
 
     // Validar campos obligatorios
     if (!first_name || !last_name || !email || !password) {
@@ -31,6 +32,9 @@ export const registerUser = async (userData) => {
     }
 
     // Validar longitud de contraseña
+    if (Buffer.byteLength(password) > 72) {
+        throw Object.assign(new Error("La contraseña supera los 72 bytes"), { status: 400 });
+    }
     if (password.length < 8) {
         const error = new Error("La contraseña debe tener al menos 8 caracteres");
         error.status = 400;
@@ -64,4 +68,18 @@ export const registerUser = async (userData) => {
         email: newUser.email,
         role: newUser.role
     };
+};
+
+export const loginUser = async (data) => {
+    const { email, password } = data ?? {};
+    if ([email, password].some(value => typeof value !== "string" || !value.trim())) {
+        throw Object.assign(new Error("Email y contraseña son obligatorios"), { status: 400 });
+    }
+
+    const user = await getUserForLogin(email.trim().toLowerCase());
+    if (!user || Buffer.byteLength(password) > 72 || !(await comparePassword(password, user.password))) {
+        throw Object.assign(new Error("Credenciales inválidas"), { status: 401 });
+    }
+
+    return signToken(user);
 };

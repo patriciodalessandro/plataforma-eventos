@@ -8,7 +8,7 @@ Proyecto desarrollado para el curso de Programación Backend II de Coderhouse.
 
 Construir progresivamente una API para gestionar usuarios, eventos culturales e inscripciones.
 
-En esta etapa se implementa la consulta de eventos y el registro seguro de usuarios, utilizando una arquitectura por capas.
+La preentrega 3 incorpora autenticación con JWT y cookies a la consulta de eventos y el registro de usuarios.
 
 ## Tecnologías
 
@@ -19,13 +19,14 @@ En esta etapa se implementa la consulta de eventos y el registro seguro de usuar
 - Mongoose
 - bcrypt
 - dotenv
+- jsonwebtoken y cookie-parser
 
 ## Instalación
 
 1. Clonar el repositorio:
 
    ```bash
-   git clone https://github.com/patriciodalessandro/plataforma-eventos.git
+   git clone --branch preentrega-3 https://github.com/patriciodalessandro/plataforma-eventos.git
    ```
 
 2. Ingresar al proyecto:
@@ -37,7 +38,7 @@ En esta etapa se implementa la consulta de eventos y el registro seguro de usuar
 3. Instalar las dependencias:
 
    ```bash
-   npm install
+   npm ci
    ```
 
 4. Crear un archivo `.env` a partir de `.env.example` y configurar las variables necesarias:
@@ -46,9 +47,12 @@ En esta etapa se implementa la consulta de eventos y el registro seguro de usuar
    PORT=8080
    NODE_ENV=development
    MONGO_URL=mongodb+srv://USUARIO:CONTRASEÑA@CLUSTER.mongodb.net/plataforma_eventos
+   JWT_SECRET=
+   JWT_EXPIRES_IN=1h
    ```
 
    Es necesario contar con un usuario de MongoDB Atlas y autorizar la IP de conexión.
+   Generar una clave privada con `node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"` y copiar el resultado en `JWT_SECRET` del archivo local.
 
 5. Iniciar el servidor:
 
@@ -69,7 +73,8 @@ En esta etapa se implementa la consulta de eventos y el registro seguro de usuar
 | `PORT` | Puerto del servidor. Por defecto, 8080. |
 | `NODE_ENV` | Entorno de ejecución. |
 | `MONGO_URL` | Cadena de conexión a MongoDB Atlas. |
-| `JWT_SECRET` | Reservada para futuras implementaciones de autenticación. |
+| `JWT_SECRET` | Clave privada obligatoria para firmar y verificar el JWT. |
+| `JWT_EXPIRES_IN` | Vigencia del token con unidad, por defecto `1h`. |
 
 El archivo `.env` está excluido del repositorio mediante `.gitignore`.
 
@@ -86,176 +91,40 @@ El proyecto utiliza la siguiente estructura por capas:
 - **DAO:** realiza las operaciones de consulta y persistencia mediante Mongoose.
 - **Modelos:** definen los esquemas de MongoDB.
 
-## Estructura del proyecto
+El middleware `src/middlewares/auth.middleware.js` valida la cookie y carga el usuario en `req.user`. La firma y verificación se encuentran en `src/utils/jwt.js` y las funciones de bcrypt en `src/utils/hash.js`.
 
-```text
-src/
-├── app.js
-├── server.js
-├── config/
-│   └── config.js
-├── controllers/
-│   ├── events.controller.js
-│   └── sessions.controller.js
-├── dao/
-│   ├── events.dao.js
-│   └── users.dao.js
-├── middlewares/
-├── models/
-│   ├── Event.js
-│   └── User.js
-├── repositories/
-│   ├── events.repository.js
-│   └── users.repository.js
-├── routes/
-│   ├── events.routes.js
-│   └── sessions.routes.js
-├── services/
-│   ├── events.service.js
-│   └── sessions.service.js
-└── utils/
-    └── hash.js
-```
+## Rutas y ejemplos
 
-## Endpoints
+Base local `http://localhost:8080`. Para enviar JSON usar `Content-Type: application/json`. Los identificadores de ejemplo están abreviados.
 
-### GET /api/health
+| Método | Ruta | Función | Solicitud de ejemplo | Respuesta de ejemplo |
+|---|---|---|---|---|
+| GET | /api/health | Comprobar el servidor | Sin cuerpo | 200 `{"status":"ok","message":"Servidor activo"}` |
+| GET | /api/events | Listar eventos | Sin cuerpo | 200 `{"status":"success","payload":[]}` |
+| GET | /api/sessions | Consultar el módulo | Sin cuerpo | 200 `{"status":"success","message":"Módulo de sesiones activo"}` |
+| POST | /api/sessions/register | Registrar usuario | `{"first_name":"Ana","last_name":"Perez","email":"ana@example.com","password":"Secreta123"}` | 201 `{"status":"success","payload":{"id":"abc","first_name":"Ana","last_name":"Perez","email":"ana@example.com","role":"user"}}` |
+| POST | /api/sessions/login | Iniciar sesión y recibir la cookie | `{"email":"ana@example.com","password":"Secreta123"}` | 200 `{"status":"success","message":"Login correcto"}` |
+| GET | /api/sessions/current | Consultar el usuario autenticado | Cabecera `Cookie: currentUser=<JWT>` | 200 `{"status":"success","payload":{"id":"abc","email":"ana@example.com","role":"user"}}` |
+| POST | /api/sessions/logout | Borrar la cookie | Sin cuerpo, con la cookie de sesión | 200 `{"status":"success","message":"Sesión cerrada"}` |
 
-Comprueba que el servidor está funcionando.
+El registro normaliza el email, asigna el rol `user` y guarda un hash bcrypt. La contraseña requiere al menos 8 caracteres y admite hasta 72 bytes. Los campos inválidos devuelven 400 y los emails duplicados devuelven 409.
 
-**Respuesta HTTP 200:**
+El login devuelve 400 si faltan datos. Tanto un email inexistente como una contraseña incorrecta devuelven 401 con `{"status":"error","message":"Credenciales inválidas"}`.
 
-```json
-{
-  "status": "ok",
-  "message": "Servidor activo"
-}
-```
+La cookie `currentUser` dura una hora, usa HttpOnly y SameSite=Lax, y requiere HTTPS en producción (Secure). El JWT contiene id, email, role y las marcas de emisión y vencimiento. Sin cookie o con un token inválido o vencido, current devuelve 401 con `{"status":"error","message":"No autenticado"}`. El logout borra la cookie del cliente. Una copia del token sigue siendo válida hasta su vencimiento.
 
-### GET /api/events
+## Cómo verificar la entrega
 
-Consulta los eventos almacenados en MongoDB.
+En Postman o Thunder Client, usar siempre el mismo host y mantener habilitado el almacenamiento de cookies.
 
-**Respuesta HTTP 200 cuando no hay eventos:**
+1. Registrar a Ana con el ejemplo de la tabla y verificar el 201.
+2. Iniciar sesión y revisar la cabecera Set-Cookie de la respuesta 200.
+3. Consultar current y verificar los tres campos públicos.
+4. Ejecutar logout y repetir current. Debe devolver 401.
+5. Al compartir capturas, ocultar el valor del token.
 
-```json
-{
-  "status": "success",
-  "payload": []
-}
-```
+### Pruebas automáticas
 
-### GET /api/sessions
+Con Node.js 22 o 24 y MongoDB local en el puerto 27017, ejecutar `npm test`. Si MongoDB escucha en otro puerto, definir `TEST_MONGO_PORT`. La suite inicia su propio servidor HTTP, genera una clave temporal y crea una base local de nombre aleatorio que elimina al finalizar. No utiliza la conexión de Atlas.
 
-Endpoint inicial del módulo de sesiones.
-
-**Respuesta HTTP 200:**
-
-```json
-{
-  "status": "success",
-  "message": "Módulo de sesiones en preparación"
-}
-```
-
-### POST /api/sessions/register
-
-Registra un nuevo usuario en MongoDB.
-
-**Datos requeridos:**
-
-```json
-{
-  "first_name": "Ana",
-  "last_name": "Perez",
-  "email": "ana@example.com",
-  "password": "Prueba1234"
-}
-```
-
-El registro realiza las siguientes operaciones:
-
-- Verifica los campos obligatorios.
-- Valida el formato del email.
-- Exige una contraseña de al menos 8 caracteres.
-- Normaliza el email a minúsculas.
-- Comprueba que el email no esté registrado.
-- Genera un hash de la contraseña mediante bcrypt.
-- Guarda el usuario en MongoDB.
-- Devuelve los datos públicos sin incluir la contraseña.
-
-El rol asignado por defecto es `user`.
-
-**Respuesta HTTP 201 — Registro exitoso:**
-
-```json
-{
-  "status": "success",
-  "payload": {
-    "id": "ID_GENERADO_POR_MONGODB",
-    "first_name": "Ana",
-    "last_name": "Perez",
-    "email": "ana@example.com",
-    "role": "user"
-  }
-}
-```
-
-**Respuesta HTTP 400 — Campos faltantes:**
-
-```json
-{
-  "status": "error",
-  "message": "Faltan campos obligatorios"
-}
-```
-
-**Respuesta HTTP 400 — Email inválido:**
-
-```json
-{
-  "status": "error",
-  "message": "Formato de email inválido"
-}
-```
-
-**Respuesta HTTP 409 — Email duplicado:**
-
-```json
-{
-  "status": "error",
-  "message": "El email ya está registrado"
-}
-```
-
-## Pruebas realizadas
-
-Se verificaron los siguientes casos mediante solicitudes HTTP:
-
-| Caso | Código esperado | Resultado |
-|---|---|---|
-| Registro correcto | 201 | Correcto |
-| Email duplicado | 409 | Correcto |
-| Campos obligatorios faltantes | 400 | Correcto |
-| Email con formato inválido | 400 | Correcto |
-| Consulta de eventos sin registros | 200 | Correcto |
-
-También se comprobó en MongoDB Atlas que la contraseña se almacena como hash de bcrypt y que no se incluye en la respuesta del registro.
-
-## Roles
-
-El modelo de usuarios contempla tres roles:
-
-- `user`: rol predeterminado.
-- `organizer`: previsto para gestionar eventos.
-- `admin`: previsto para administración general.
-
-La autorización por roles todavía no está implementada.
-
-## Estado del proyecto
-
-**Segunda preentrega — Registro seguro de usuarios.**
-
-Se implementaron la arquitectura por capas para la consulta de eventos, la conexión a MongoDB Atlas y el registro de usuarios con validaciones, control de emails duplicados y hash de contraseñas mediante bcrypt.
-
-Quedan para futuras etapas el inicio de sesión, la autenticación, la autorización por roles y la gestión de inscripciones.
+Las pruebas cubren salud del servidor, eventos, registro, duplicados, validaciones, credenciales incorrectas, atributos de la cookie, consulta de sesión, cierre y tokens alterados o vencidos.

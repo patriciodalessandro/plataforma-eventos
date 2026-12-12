@@ -8,6 +8,8 @@ const startServer = async () => {
             throw new Error("Falta configurar MONGO_URL");
         }
 
+        if (!config.JWT_SECRET?.trim()) throw new Error("Falta configurar JWT_SECRET");
+
         await mongoose.connect(config.MONGO_URL);
         console.log("MongoDB conectado correctamente");
 

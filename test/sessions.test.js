@@ -1,0 +1,88 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { randomBytes, randomUUID } from "node:crypto";
+import { once } from "node:events";
+import mongoose from "mongoose";
+import jwt from "jsonwebtoken";
+import User from "../src/models/User.js";
+
+process.env.JWT_SECRET = randomBytes(32).toString("hex");
+process.env.JWT_EXPIRES_IN = "1h";
+process.env.NODE_ENV = process.env.NODE_ENV === "production" ? "production" : "test";
+const { default: app } = await import("../src/app.js");
+
+test("Sesiones HTTP con MongoDB local", async t => {
+    const dbName = "test_" + randomUUID();
+    const port = Number(process.env.TEST_MONGO_PORT || 27017);
+    await mongoose.connect(`mongodb://127.0.0.1:${port}/${dbName}`, { serverSelectionTimeoutMS: 4000 });
+    t.after(async () => {
+        try {
+            if (mongoose.connection.name === dbName) await mongoose.connection.dropDatabase();
+        } finally {
+            await mongoose.disconnect();
+        }
+    });
+    const server = app.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    t.after(() => server.close());
+    const base = "http://127.0.0.1:" + server.address().port + "/api/";
+    const request = async (path, code, data, cookie = "") => {
+        const res = await fetch(base + path, {
+            method: data ? "POST" : "GET",
+            headers: { "Content-Type": "application/json", cookie },
+            body: JSON.stringify(data)
+        });
+        assert.equal(res.status, code, path);
+        const body = await res.json();
+        assert.ok(!JSON.stringify(body).includes("password"));
+        return { ...body, cookie: res.headers.get("set-cookie") };
+    };
+
+    const credentials = { email: "ana@example.com", password: "Secreta123" };
+    const user = { ...credentials, email: " ANA@example.com ", first_name: "Ana", last_name: "Perez" };
+    await t.test("Eventos y servidor disponibles", async () => {
+        await request("health", 200);
+        await request("events", 200);
+    });
+    await t.test("Registro, validación, normalización, hash y duplicados", async () => {
+        await request("sessions/register", 400, {});
+        await request("sessions/register", 400, { ...user, email: "ana" });
+        const result = await request("sessions/register", 201, { ...user, role: "admin" });
+        assert.equal(result.payload.email, credentials.email);
+        assert.equal(result.payload.role, "user");
+        const stored = await User.findById(result.payload.id).select("+password");
+        assert.match(stored.password, /^\$2[ab]\$/);
+        await request("sessions/register", 409, { ...user, ...credentials });
+    });
+    await t.test("Credenciales incorrectas y campos ausentes", async () => {
+        await request("sessions/login", 400, {});
+        for (const change of [{ email: "otro@example.com" }, { password: "incorrecta" }]) {
+            const result = await request("sessions/login", 401, { ...credentials, ...change });
+            assert.equal(result.message, "Credenciales inválidas");
+            assert.equal(result.cookie, null);
+        }
+    });
+    await t.test("Login, cookie, current, logout y acceso sin sesión", async () => {
+        const { cookie } = await request("sessions/login", 200, credentials);
+        assert.match(cookie, /^currentUser=/);
+        for (const flag of ["HttpOnly", "SameSite=Lax", "Max-Age=3600"]) assert.ok(cookie.includes(flag));
+        assert.equal(cookie.includes("Secure"), process.env.NODE_ENV === "production");
+        const pair = cookie.split(";")[0];
+        const { payload } = await request("sessions/current", 200, undefined, pair);
+        const { iat, exp, ...claims } = jwt.verify(pair.split("=")[1], process.env.JWT_SECRET);
+        assert.equal(exp - iat, 3600);
+        assert.deepEqual(claims, payload);
+        assert.deepEqual(payload, { id: String((await User.findOne())._id), email: credentials.email, role: "user" });
+        const logout = await request("sessions/logout", 200, {}, pair);
+        assert.match(logout.cookie, /^currentUser=;.*Expires=.*1970/);
+        await request("sessions/current", 401);
+    });
+    await t.test("Token alterado o vencido", async () => {
+        const expired = jwt.sign({ id: "test" }, process.env.JWT_SECRET, { expiresIn: -1 });
+        const valid = jwt.sign({ id: "test" }, process.env.JWT_SECRET, { expiresIn: "1h" });
+        for (const token of [expired, valid + "a"]) {
+            const result = await request("sessions/current", 401, undefined, "currentUser=" + token);
+            assert.equal(result.message, "No autenticado");
+        }
+    });
+});
