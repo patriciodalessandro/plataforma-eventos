@@ -26,7 +26,7 @@ La preentrega 3 incorpora autenticación con JWT y cookies a la consulta de even
 1. Clonar el repositorio:
 
    ```bash
-   git clone --branch preentrega-3 https://github.com/patriciodalessandro/plataforma-eventos.git
+   git clone https://github.com/patriciodalessandro/plataforma-eventos.git
    ```
 
 2. Ingresar al proyecto:
