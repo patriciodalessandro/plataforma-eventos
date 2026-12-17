@@ -6,6 +6,3 @@ export const signToken = ({ id, email, role }) =>
         algorithm: "HS256",
         expiresIn: config.JWT_EXPIRES_IN
     });
-
-export const verifyToken = (token) =>
-    jwt.verify(token, config.JWT_SECRET, { algorithms: ["HS256"] });

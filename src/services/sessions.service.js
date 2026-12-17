@@ -1,6 +1,5 @@
 import { getUserByEmail, getUserForLogin, saveUser } from "../repositories/users.repository.js";
 import { comparePassword, createHash } from "../utils/hash.js";
-import { signToken } from "../utils/jwt.js";
 
 export const registerUser = async (userData) => {
     const { first_name, last_name, email, password } = userData ?? {};
@@ -81,5 +80,5 @@ export const loginUser = async (data) => {
         throw Object.assign(new Error("Credenciales inválidas"), { status: 401 });
     }
 
-    return signToken(user);
+    return { id: user.id, email: user.email, role: user.role };
 };

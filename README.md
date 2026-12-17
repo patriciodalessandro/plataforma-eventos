@@ -8,7 +8,7 @@ Proyecto desarrollado para el curso de Programación Backend II de Coderhouse.
 
 Construir progresivamente una API para gestionar usuarios, eventos culturales e inscripciones.
 
-La preentrega 3 incorpora autenticación con JWT y cookies a la consulta de eventos y el registro de usuarios.
+La preentrega 4 centraliza la autenticación con Passport.js y mantiene las rutas, las cookies y las respuestas de la preentrega 3.
 
 ## Tecnologías
 
@@ -20,6 +20,7 @@ La preentrega 3 incorpora autenticación con JWT y cookies a la consulta de even
 - bcrypt
 - dotenv
 - jsonwebtoken y cookie-parser
+- Passport.js, passport-custom y passport-jwt
 
 ## Instalación
 
@@ -91,7 +92,17 @@ El proyecto utiliza la siguiente estructura por capas:
 - **DAO:** realiza las operaciones de consulta y persistencia mediante Mongoose.
 - **Modelos:** definen los esquemas de MongoDB.
 
-El middleware `src/middlewares/auth.middleware.js` valida la cookie y carga el usuario en `req.user`. La firma y verificación se encuentran en `src/utils/jwt.js` y las funciones de bcrypt en `src/utils/hash.js`.
+## Autenticación con Passport.js
+
+Express inicializa Passport después de leer el cuerpo JSON y las cookies. Las estrategias se registran en `src/config/passport.config.js`. El middleware de `src/middlewares/auth.middleware.js` llama a `passport.authenticate` con `session: false`, conserva las respuestas JSON y deja el usuario en `req.user`.
+
+| Estrategia | Funcionamiento |
+|---|---|
+| `register` | Usa passport-custom con el cuerpo JSON. El servicio valida los campos, normaliza el email, comprueba duplicados y genera el hash bcrypt. El modelo asigna el rol user aunque el cliente envíe otro. |
+| `login` | Usa passport-custom para validar email y contraseña mediante el servicio y bcrypt. Tras el éxito, el controlador firma el JWT con `src/utils/jwt.js` y establece la cookie `currentUser`. |
+| `current` | Usa passport-jwt para leer la cookie, verificar la firma HS256 y comprobar el vencimiento. Solo expone id, email y role. |
+
+El cierre de sesión elimina la cookie directamente. Para incorporar proveedores externos como Google o GitHub se pueden registrar nuevas estrategias en el mismo archivo de configuración y agregar sus rutas y credenciales sin modificar `app.js`.
 
 ## Rutas y ejemplos
 

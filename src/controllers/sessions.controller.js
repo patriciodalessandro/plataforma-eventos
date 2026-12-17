@@ -1,4 +1,4 @@
-import { registerUser, loginUser } from "../services/sessions.service.js";
+import { signToken } from "../utils/jwt.js";
 import { config } from "../config/config.js";
 
 const cookieOptions = {
@@ -8,36 +8,21 @@ const cookieOptions = {
     path: "/"
 };
 
-const handleError = (res, error) => {
-    if (error.code === 11000) {
-        return res.status(409).json({ status: "error", message: "El email ya está registrado" });
-    }
-    res.status(error.status || 500).json({
-        status: "error",
-        message: error.status ? error.message : "Error interno del servidor"
-    });
-};
-
 export const getSessions = (req, res) => {
     res.json({ status: "success", message: "Módulo de sesiones activo" });
 };
 
-export const register = async (req, res) => {
-    try {
-        const user = await registerUser(req.body);
-        res.status(201).json({ status: "success", payload: user });
-    } catch (error) {
-        handleError(res, error);
-    }
+export const register = (req, res) => {
+    res.status(201).json({ status: "success", payload: req.user });
 };
 
-export const login = async (req, res) => {
+export const login = (req, res) => {
     try {
-        const token = await loginUser(req.body);
+        const token = signToken(req.user);
         res.cookie("currentUser", token, { ...cookieOptions, maxAge: 3600000 });
         res.json({ status: "success", message: "Login correcto" });
-    } catch (error) {
-        handleError(res, error);
+    } catch {
+        res.status(500).json({ status: "error", message: "Error interno del servidor" });
     }
 };
 

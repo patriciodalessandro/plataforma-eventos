@@ -54,6 +54,13 @@ test("Sesiones HTTP con MongoDB local", async t => {
         assert.match(stored.password, /^\$2[ab]\$/);
         await request("sessions/register", 409, { ...user, ...credentials });
     });
+    await t.test("El registro ignora el rol organizer y rechaza contraseñas cortas", async () => {
+        const other = { ...user, email: "otra@example.com", role: "organizer" };
+        await request("sessions/register", 400, { ...other, password: "corta" });
+        const result = await request("sessions/register", 201, other);
+        assert.equal(result.payload.role, "user");
+        assert.equal(result.cookie, null);
+    });
     await t.test("Credenciales incorrectas y campos ausentes", async () => {
         await request("sessions/login", 400, {});
         for (const change of [{ email: "otro@example.com" }, { password: "incorrecta" }]) {
@@ -63,7 +70,8 @@ test("Sesiones HTTP con MongoDB local", async t => {
         }
     });
     await t.test("Login, cookie, current, logout y acceso sin sesión", async () => {
-        const { cookie } = await request("sessions/login", 200, credentials);
+        const { cookie, message } = await request("sessions/login", 200, credentials);
+        assert.equal(message, "Login correcto");
         assert.match(cookie, /^currentUser=/);
         for (const flag of ["HttpOnly", "SameSite=Lax", "Max-Age=3600"]) assert.ok(cookie.includes(flag));
         assert.equal(cookie.includes("Secure"), process.env.NODE_ENV === "production");
@@ -72,10 +80,12 @@ test("Sesiones HTTP con MongoDB local", async t => {
         const { iat, exp, ...claims } = jwt.verify(pair.split("=")[1], process.env.JWT_SECRET);
         assert.equal(exp - iat, 3600);
         assert.deepEqual(claims, payload);
-        assert.deepEqual(payload, { id: String((await User.findOne())._id), email: credentials.email, role: "user" });
+        assert.deepEqual(payload, { id: String((await User.findOne({ email: credentials.email }))._id), email: credentials.email, role: "user" });
         const logout = await request("sessions/logout", 200, {}, pair);
         assert.match(logout.cookie, /^currentUser=;.*Expires=.*1970/);
-        await request("sessions/current", 401);
+        assert.equal(logout.message, "Sesión cerrada");
+        const missing = await request("sessions/current", 401);
+        assert.equal(missing.message, "No autenticado");
     });
     await t.test("Token alterado o vencido", async () => {
         const expired = jwt.sign({ id: "test" }, process.env.JWT_SECRET, { expiresIn: -1 });
