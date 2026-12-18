@@ -22,5 +22,8 @@
     "passport": "^0.7.0",
     "passport-custom": "^1.2.1",
     "passport-jwt": "^4.0.1"
+  },
+  "devDependencies": {
+    "mongodb-memory-server-core": "^10.4.3"
   }
 }

@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
+import { MongoMemoryServer } from "mongodb-memory-server-core";
 import mongoose from "mongoose";
 import jwt from "jsonwebtoken";
 import User from "../src/models/User.js";
@@ -13,15 +14,35 @@ const { default: app } = await import("../src/app.js");
 
 test("Sesiones HTTP con MongoDB local", async t => {
     const dbName = "test_" + randomUUID();
-    const port = Number(process.env.TEST_MONGO_PORT || 27017);
-    await mongoose.connect(`mongodb://127.0.0.1:${port}/${dbName}`, { serverSelectionTimeoutMS: 4000 });
+    const port = process.env.TEST_MONGO_PORT;
+    let mongo;
+    let uri;
+    if (port) {
+        if (!/^\d{1,5}$/.test(port) || Number(port) < 1 || Number(port) > 65535) {
+            throw new Error("TEST_MONGO_PORT debe ser un puerto entre 1 y 65535");
+        }
+        uri = `mongodb://127.0.0.1:${port}/${dbName}`;
+    } else {
+        mongo = await MongoMemoryServer.create({
+            binary: { version: "7.0.14" },
+            instance: { args: process.platform === "win32" ? [] : ["--nounixsocket", "--wiredTigerCacheSizeGB", "0.3"] }
+        });
+        uri = mongo.getUri(dbName);
+    }
     t.after(async () => {
         try {
-            if (mongoose.connection.name === dbName) await mongoose.connection.dropDatabase();
+            if (mongoose.connection.readyState === 1 && mongoose.connection.name === dbName) {
+                await mongoose.connection.dropDatabase();
+            }
         } finally {
-            await mongoose.disconnect();
+            try {
+                await mongoose.disconnect();
+            } finally {
+                await mongo?.stop();
+            }
         }
     });
+    await mongoose.connect(uri, { serverSelectionTimeoutMS: 4000 });
     const server = app.listen(0, "127.0.0.1");
     await once(server, "listening");
     t.after(() => server.close());
@@ -61,6 +82,12 @@ test("Sesiones HTTP con MongoDB local", async t => {
         assert.equal(result.payload.role, "user");
         assert.equal(result.cookie, null);
     });
+    await t.test("Campos vacíos y cookie malformada", async () => {
+        await request("sessions/register", 400, { ...user, first_name: "  " });
+        await request("sessions/login", 400, { ...credentials, password: "   " });
+        await request("sessions/login", 400, { ...credentials, email: "" });
+        await request("sessions/current", 401, undefined, "currentUser=malformada");
+    });
     await t.test("Credenciales incorrectas y campos ausentes", async () => {
         await request("sessions/login", 400, {});
         for (const change of [{ email: "otro@example.com" }, { password: "incorrecta" }]) {
@@ -88,8 +115,9 @@ test("Sesiones HTTP con MongoDB local", async t => {
         assert.equal(missing.message, "No autenticado");
     });
     await t.test("Token alterado o vencido", async () => {
-        const expired = jwt.sign({ id: "test" }, process.env.JWT_SECRET, { expiresIn: -1 });
-        const valid = jwt.sign({ id: "test" }, process.env.JWT_SECRET, { expiresIn: "1h" });
+        const claims = { id: "test", email: credentials.email, role: "user" };
+        const expired = jwt.sign(claims, process.env.JWT_SECRET, { expiresIn: -1 });
+        const valid = jwt.sign(claims, process.env.JWT_SECRET, { expiresIn: "1h" });
         for (const token of [expired, valid + "a"]) {
             const result = await request("sessions/current", 401, undefined, "currentUser=" + token);
             assert.equal(result.message, "No autenticado");

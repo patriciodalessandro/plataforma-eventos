@@ -24,6 +24,8 @@ La preentrega 4 centraliza la autenticación con Passport.js y mantiene las ruta
 
 ## Instalación
 
+Para ejecutar solo las pruebas, completá los pasos 1 a 3 y ejecutá `npm test`. El archivo `.env` y Atlas se usan para iniciar la aplicación.
+
 1. Clonar el repositorio:
 
    ```bash
@@ -136,6 +138,28 @@ En Postman o Thunder Client, usar siempre el mismo host y mantener habilitado el
 
 ### Pruebas automáticas
 
-Con Node.js 22 o 24 y MongoDB local en el puerto 27017, ejecutar `npm test`. Si MongoDB escucha en otro puerto, definir `TEST_MONGO_PORT`. La suite inicia su propio servidor HTTP, genera una clave temporal y crea una base local de nombre aleatorio que elimina al finalizar. No utiliza la conexión de Atlas.
+Con Node.js 22 o 24, desde la raíz del proyecto, ejecutar
+
+```bash
+npm ci
+npm test
+```
+
+La primera ejecución descarga el ejecutable de MongoDB 7.0.14 desde `fastdl.mongodb.org` y lo guarda en caché. Se necesita conexión a Internet para esa descarga y permiso para iniciar procesos locales. La suite arranca un MongoDB temporal en un puerto libre mediante `mongodb-memory-server-core`, genera una clave JWT de prueba y levanta el servidor HTTP. Al terminar elimina la base de prueba y detiene los procesos que inició.
+
+**Alternativa con MongoDB ya activo**
+
+Si la red impide la descarga, se puede usar una instancia de desarrollo en 127.0.0.1. Para levantarla con Docker, ejecutar en otra terminal
+
+```bash
+docker run --rm -p 127.0.0.1:27017:27017 mongo:7.0.14
+```
+
+Con MongoDB listo, indicar el puerto al ejecutar la suite. Si el servicio ya estaba activo, omitir el paso de Docker.
+
+- PowerShell en Windows, ejecutar `$env:TEST_MONGO_PORT="27017"` y luego `npm test`. Para volver al modo automático, ejecutar `Remove-Item Env:TEST_MONGO_PORT`.
+- Linux o macOS, ejecutar `TEST_MONGO_PORT=27017 npm test`.
+
+En ambos modos se crea una base con nombre aleatorio. La suite nunca usa `MONGO_URL`. Si aparece ECONNREFUSED, verificar el puerto indicado en `TEST_MONGO_PORT` o quitar esa variable para volver al modo automático.
 
 Las pruebas cubren salud del servidor, eventos, registro, duplicados, validaciones, credenciales incorrectas, atributos de la cookie, consulta de sesión, cierre y tokens alterados o vencidos.
